@@ -8,7 +8,7 @@ trap 'rm -rf "$temp"' EXIT
 # Keep the two thin binaries outside the signed application.
 for arch in arm64 x86_64; do
   swiftc -swift-version 6 -O -target "$arch-apple-macosx14.0" \
-    main.swift Awake.swift StatusIcon.swift -o "$temp/$arch"
+    main.swift Awake.swift StatusIcon.swift CodexMode.swift AutoDisconnect.swift -o "$temp/$arch"
 done
 lipo -create "$temp/arm64" "$temp/x86_64" -output "$temp/VPNNap"
 lipo "$temp/VPNNap" -verify_arch arm64
@@ -23,8 +23,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.wangxin.VPNNap</string>
 <key>CFBundleName</key><string>VPNNap</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1.1</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

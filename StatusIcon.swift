@@ -4,6 +4,7 @@ import AppKit
 struct StatusIcon: Equatable {
     let disconnect: Bool
     let keepAwake: Bool
+    var automatic: Bool = false
 
     func image(description: String) -> NSImage {
         let image = NSImage(size: NSSize(width: 48, height: 24), flipped: true) { bounds in
@@ -18,6 +19,9 @@ struct StatusIcon: Equatable {
             NSColor.white.set()
             drawShield()
             drawCup()
+            if automatic {
+                NSBezierPath(ovalIn: NSRect(x: 22.5, y: 10.5, width: 3, height: 3)).fill()
+            }
             return true
         }
         image.isTemplate = false

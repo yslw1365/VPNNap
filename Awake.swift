@@ -8,12 +8,13 @@ func sleepDisabled() -> Bool? {
     return IORegistryEntryCreateCFProperty(service, "SleepDisabled" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool
 }
 
-// Only a numeric PID and a generated UUID enter the privileged command.
-// The marker is checked for existence, never read or written by root.
-func guardScript(_ pid: Int32, _ token: UUID) -> String {
+// The privileged guard only observes fixed, random marker names and its owner's
+// PID. No file contents, paths from preferences or network commands run as root.
+func guardScript(_ pid: Int32, _ token: UUID, automatic: Bool = false) -> String {
     #"""
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
-    marker=/private/tmp/VPNNap-\#(token.uuidString)
+    marker=/private/tmp/VPNNap-\#(token.uuidString)/\#(token.uuidString)
+    auto=\#(automatic ? 1 : 0)
     alive() { test -f "$marker" && kill -0 \#(pid) 2>/dev/null; }
     state() { /usr/sbin/ioreg -r -n IOPMrootDomain -d1 | /usr/bin/awk '/"SleepDisabled" = / {print $3; exit}'; }
     batteryOK() {
@@ -22,24 +23,43 @@ func guardScript(_ pid: Int32, _ token: UUID) -> String {
         /InternalBattery/ && match($0,/[0-9]+%/) {if (substr($0,RSTART,RLENGTH-1)+0 > 15) ok=1}
         END {exit !ok}'
     }
-    alive || exit 0
-    batteryOK || { echo low >&2; exit 2; }
-    [ "$(state)" = No ] || exit 3
+    checkPower() { batteryOK || { echo low >&2; exit 2; }; }
+    owned=0
     restore() {
-      trap - EXIT HUP INT TERM
+      [ "$owned" = 1 ] || return 0
       for i in 1 2 3; do
-        /usr/bin/pmset -a disablesleep 0 && [ "$(state)" = No ] && return
+        if /usr/bin/pmset -a disablesleep 0 && [ "$(state)" = No ]; then
+          owned=0
+          return 0
+        fi
         /bin/sleep 1
       done
-      exit 4
+      return 4
     }
-    trap restore EXIT
+    alive || exit 0
+    checkPower
+    [ "$(state)" = No ] || exit 3
+    trap 'trap - EXIT HUP INT TERM; restore || exit 4' EXIT
     trap 'exit 5' HUP INT TERM
-    /usr/bin/pmset -a disablesleep 1 || exit 6
-    [ "$(state)" = Yes ] || exit 7
+    if [ "$auto" = 1 ]; then
+      /bin/unlink "$marker.pending" || exit 8
+    fi
     while alive; do
-      /bin/sleep 2
-      batteryOK || { echo low >&2; exit 2; }
+      if [ "$auto" = 0 ] || [ -f "$marker.keep" ]; then
+        if [ "$owned" = 0 ]; then
+          checkPower
+          [ "$(state)" = No ] || exit 3
+          alive || exit 0
+          owned=1
+          /usr/bin/pmset -a disablesleep 1 || exit 6
+          [ "$(state)" = Yes ] || exit 7
+        fi
+        /bin/sleep 2
+        checkPower
+      else
+        restore || exit 4
+        /bin/sleep 1
+      fi
     done
     """#
 }
@@ -57,19 +77,44 @@ end run
     var process: Process?
     var mock = false
     var active: Bool? { testing ? mock : sleepDisabled() }
-    var running: Bool { testing ? mock : process != nil }
+    var running: Bool { testing ? marker != nil : process != nil }
+    private(set) var automatic = false
+    var ready: Bool {
+        guard let marker else { return false }
+        return testing || !automatic || !exists(marker.appendingPathExtension("pending"))
+    }
+    func request(_ keep: Bool) throws {
+        guard let marker, automatic else { return }
+        if testing { mock = keep; return }
+        let request = marker.appendingPathExtension("keep")
+        if keep && !exists(request) { try Data().write(to: request, options: .withoutOverwriting) }
+        if !keep && exists(request) { try FileManager.default.removeItem(at: request) }
+    }
     var changed: (() -> Void)?
     var timer: Timer?
-    func start() throws {
+    func start(automatic: Bool = false) throws {
         guard active == false, !running else { return }
-        if testing { mock = true; return }
+        if testing {
+            self.automatic = automatic
+            marker = home.appendingPathComponent("mock")
+            mock = !automatic
+            return
+        }
         let id = UUID()
-        let url = URL(fileURLWithPath: "/private/tmp/VPNNap-" + id.uuidString)
-        try Data().write(to: url, options: .withoutOverwriting)
+        let dir = URL(fileURLWithPath: "/private/tmp/VPNNap-" + id.uuidString, isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let url = dir.appendingPathComponent(id.uuidString)
+        do { try Data().write(to: url, options: .withoutOverwriting) }
+        catch { _ = rmdir(dir.path); throw error }
         marker = url
+        self.automatic = automatic
+        if automatic {
+            do { try Data().write(to: url.appendingPathExtension("pending"), options: .withoutOverwriting) }
+            catch { stop(); throw error }
+        }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", authorization, guardScript(getpid(), id)]
+        task.arguments = ["-e", authorization, guardScript(getpid(), id, automatic: automatic)]
         let errors = Pipe()
         task.standardError = errors
         task.terminationHandler = { p in
@@ -97,8 +142,16 @@ end run
     }
     func stop() {
         mock = false
-        if let marker { try? FileManager.default.removeItem(at: marker) }
+        if let marker, !testing {
+            _ = unlink(marker.path)
+            if automatic {
+                _ = unlink(marker.appendingPathExtension("keep").path)
+                _ = unlink(marker.appendingPathExtension("pending").path)
+            }
+            _ = rmdir(marker.deletingLastPathComponent().path)
+        }
         marker = nil
+        automatic = false
     }
     func warn(_ message: String) {
         let alert = NSAlert()
