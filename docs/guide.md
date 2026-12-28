@@ -1,5 +1,7 @@
 # VPNNap 使用指南
 
+**简体中文** · [English](guide.en.md)
+
 [返回项目首页](../README.md) · [下载与版本说明](https://github.com/yslw1365/VPNNap/releases)
 
 ## 安装应用
