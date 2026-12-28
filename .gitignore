@@ -1,0 +1,18 @@
+# macOS and build output
+.DS_Store
+*.app/
+*.dSYM/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Local configuration, logs and backups
+.env
+.env.*
+*.log
+*.bak
+.clash-sleep-disconnect.*
+verge.yaml
+__pycache__/
+*.pyc
