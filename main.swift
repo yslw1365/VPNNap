@@ -42,28 +42,34 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
     let openLidMenu = NSMenu()
     let openLidItem = NSMenuItem(title: "开盖时任务结束后", action: nil, keyEquivalent: "")
     private var displayedIcon: StatusIcon?
+    private var legends: [StatusIcon.Mark: NSImageView] = [:]
     let startup = NSMenuItem(title: "登录时启动 VPNNap", action: #selector(changeLogin), keyEquivalent: "")
-    private func addControl(_ name: String, _ control: ModeSwitch, _ status: NSTextField,
+    private func addControl(_ name: String, mark: StatusIcon.Mark, _ control: ModeSwitch, _ status: NSTextField,
                             _ hint: NSTextField, _ action: Selector) {
-        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 304, height: 62))
+        let panel = NSView(frame: NSRect(x: 0, y: 0, width: 324, height: 62))
+        let legend = NSImageView(frame: NSRect(x: 18, y: 30, width: 48, height: 24))
+        legend.toolTip = mark.help
+        legend.setAccessibilityElement(false)
+        legends[mark] = legend
         let title = NSTextField(labelWithString: name)
         title.font = .systemFont(ofSize: 14, weight: .semibold)
-        title.frame = NSRect(x: 16, y: 32, width: 140, height: 21)
+        title.frame = NSRect(x: 74, y: 32, width: 118, height: 21)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
-        hint.frame = NSRect(x: 16, y: 6, width: 272, height: 20)
-        status.frame = NSRect(x: 156, y: 32, width: 78, height: 20)
+        hint.frame = NSRect(x: 16, y: 6, width: 292, height: 20)
+        status.frame = NSRect(x: 192, y: 32, width: 62, height: 20)
         status.font = .systemFont(ofSize: 13, weight: .semibold)
         status.alignment = .right
-        control.frame = NSRect(x: 242, y: 27, width: 46, height: 30)
+        control.frame = NSRect(x: 262, y: 27, width: 46, height: 30)
         control.setButtonType(.toggle)
         control.isBordered = false
         control.title = ""
         control.setAccessibilityRole(.checkBox)
         control.setAccessibilityLabel(name)
+        control.setAccessibilityHelp(mark.help)
         control.target = self
         control.action = action
-        for view in [title, hint, status, control] { panel.addSubview(view) }
+        for view in [legend, title, hint, status, control] { panel.addSubview(view) }
         let row = NSMenuItem()
         row.view = panel
         menu.addItem(row)
@@ -73,9 +79,9 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
     func applicationDidFinishLaunching(_ notification: Notification) {
         do { try auto.restoreManualPreference() }
         catch { awake.warn("上次自动模式未能恢复，请检查自动断开设置。") }
-        addControl("自动断开 VPN", toggle, status, hint, #selector(changeMode))
-        addControl("合盖保持运行", lid, lidStatus, lidHint, #selector(changeLid))
-        addControl("Codex 自动模式", codex, codexStatus, codexHint, #selector(changeCodex))
+        addControl("自动断开 VPN", mark: .shield, toggle, status, hint, #selector(changeMode))
+        addControl("合盖保持运行", mark: .cup, lid, lidStatus, lidHint, #selector(changeLid))
+        addControl("Codex 自动模式", mark: .dot, codex, codexStatus, codexHint, #selector(changeCodex))
         for option in OpenLidAction.allCases {
             let entry = openLidMenu.addItem(withTitle: option.title, action: #selector(selectOpenLidAction(_:)), keyEquivalent: "")
             entry.target = self
@@ -101,8 +107,18 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
         refresh()
         if testing {
             precondition(toggle.state == .on && item.button?.image != nil)
-            func checkedIcon(_ enabled: Bool, _ keeping: Bool) -> NSImage {
-                precondition(displayedIcon == StatusIcon(disconnect: enabled, keepAwake: keeping))
+            @discardableResult
+            func checkedIcon(_ enabled: Bool, _ keeping: Bool, automatic: Bool = false) -> NSImage {
+                let expected = StatusIcon(disconnect: enabled, keepAwake: keeping, automatic: automatic)
+                precondition(displayedIcon == expected)
+                let rows: [StatusIcon.Mark: ModeSwitch] = [.shield: toggle, .cup: lid, .dot: codex]
+                for mark in StatusIcon.Mark.allCases {
+                    let view = legends[mark]!
+                    let control = rows[mark]!
+                    precondition(view.superview === control.superview && view.image?.size == view.frame.size)
+                    precondition(view.image?.accessibilityDescription == mark.help)
+                    precondition(expected.isActive(mark) == (control.state == .on))
+                }
                 let button = item.button!
                 let image = button.image!
                 precondition(!image.isTemplate && button.title.isEmpty)
@@ -144,12 +160,16 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
             codex.performClick(nil)
             precondition(auto.enabled && codex.state == .on && exists(flag))
             precondition(!toggle.isEnabled && !lid.isEnabled && codexStatus.stringValue == "待命")
+            checkedIcon(false, false, automatic: true)
             auto.advance(busy: true, closed: false, time: 0)
             auto.advance(busy: true, closed: true, time: 1)
             refresh()
+            checkedIcon(false, true, automatic: true)
             precondition(lid.state == .on && codexStatus.stringValue == "工作中")
             auto.advance(busy: false, closed: true, time: 2)
             auto.advance(busy: false, closed: true, time: 62)
+            refresh()
+            checkedIcon(true, true, automatic: true)
             precondition(auto.phase == .disconnecting && awake.active == true)
             auto.advance(busy: false, closed: true, time: 63, result: true)
             precondition(awake.active == false)
@@ -157,6 +177,7 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
             precondition(auto.phase == .idle)
             codex.performClick(nil)
             precondition(!auto.enabled && !exists(flag) && toggle.isEnabled && lid.isEnabled)
+            checkedIcon(true, false)
             toggle.performClick(nil)
             codex.performClick(nil)
             codex.performClick(nil)
@@ -174,18 +195,19 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
     func refresh() {
         let enabled = !exists(flag)
         let managed = auto.enabled
+        let actual = awake.active
+        let keeping = actual == true
+        let icon = StatusIcon(disconnect: managed ? auto.phase == .disconnecting : enabled, keepAwake: keeping, automatic: managed)
         for entry in openLidMenu.items {
             entry.state = entry.tag == auto.openLidAction.rawValue ? .on : .off
         }
         toggle.isEnabled = !managed
-        toggle.state = enabled ? .on : .off
+        toggle.state = icon.disconnect ? .on : .off
         toggle.needsDisplay = true
         status.stringValue = enabled ? "已开启" : "已暂停"
         status.textColor = enabled ? .systemBlue : .secondaryLabelColor
         hint.stringValue = enabled ? "睡眠时断开，唤醒 5 秒后再次尝试" : "睡眠和唤醒时都不会自动断开 VPN"
         startup.state = exists(login) ? .on : .off
-        let actual = awake.active
-        let keeping = actual == true
         let busy = awake.running
         let stopping = busy && awake.marker == nil && !testing
         lid.isEnabled = busy ? !stopping : actual == false
@@ -213,9 +235,11 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
         var description = "VPNNap · 自动断开 VPN " + (enabled ? "已开启" : "已关闭")
         if managed { description = "VPNNap · Codex 自动模式 · " + codexStatus.stringValue }
         if keeping { description += " · 已禁止睡眠" }
-        let icon = StatusIcon(disconnect: managed ? auto.phase == .disconnecting : enabled, keepAwake: keeping, automatic: managed)
         if icon != displayedIcon, let button = item.button {
             button.image = icon.image(description: description)
+            for (mark, legend) in legends {
+                legend.image = icon.image(description: mark.help, highlighting: mark)
+            }
             displayedIcon = icon
         }
         item.button?.toolTip = description

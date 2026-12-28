@@ -1,29 +1,73 @@
 import AppKit
 
-/// The two glyphs follow the menu order. Outlines are off, solid shapes are on.
+/// Both the status item and its menu legend draw the same live state.
 struct StatusIcon: Equatable {
+    enum Mark: CaseIterable {
+        case shield, cup, dot
+
+        var help: String {
+            switch self {
+            case .shield: return "菜单栏左侧的闪电盾。手动模式下，实心表示已开启自动断开 VPN。"
+            case .cup: return "菜单栏右侧的咖啡杯。杯子冒热气时，Mac 正在保持运行。"
+            case .dot: return "盾和杯之间出现白点，表示 Codex 自动模式已开启。"
+            }
+        }
+    }
+
     let disconnect: Bool
     let keepAwake: Bool
     var automatic: Bool = false
 
-    func image(description: String) -> NSImage {
+    func isActive(_ mark: Mark) -> Bool {
+        switch mark {
+        case .shield: return disconnect
+        case .cup: return keepAwake
+        case .dot: return automatic
+        }
+    }
+
+    func image(description: String, highlighting mark: Mark? = nil) -> NSImage {
         let image = NSImage(size: NSSize(width: 48, height: 24), flipped: true) { bounds in
             let capsule = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
-            NSColor(white: 0.08, alpha: 0.78).setFill()
-            capsule.fill()
-            // Keep the edge visible over dark wallpapers.
-            NSColor.white.withAlphaComponent(0.12).setStroke()
-            capsule.lineWidth = 0.5
-            capsule.stroke()
+            let foreground: NSColor
+            if let mark {
+                let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                if isActive(mark) {
+                    NSColor.systemBlue.withAlphaComponent(dark ? 0.24 : 0.13).setFill()
+                    foreground = dark ? NSColor(srgbRed: 0.32, green: 0.75, blue: 1, alpha: 1)
+                                      : NSColor(srgbRed: 0, green: 0.4, blue: 0.87, alpha: 1)
+                } else {
+                    NSColor.labelColor.withAlphaComponent(dark ? 0.1 : 0.06).setFill()
+                    foreground = NSColor(white: dark ? 0.8 : 0.36, alpha: 1)
+                }
+                capsule.fill()
+            } else {
+                // The menu bar keeps its original white marks on a dark capsule.
+                NSColor(white: 0.08, alpha: 0.78).setFill()
+                capsule.fill()
+                NSColor.white.withAlphaComponent(0.12).setStroke()
+                capsule.lineWidth = 0.5
+                capsule.stroke()
+                foreground = .white
+            }
 
-            NSColor.white.set()
+            let muted = NSColor.labelColor.withAlphaComponent(0.2)
+            (mark == nil || mark == .shield ? foreground : muted).set()
             drawShield()
+            (mark == nil || mark == .cup ? foreground : muted).set()
             drawCup()
-            if automatic {
+            (mark == nil || mark == .dot ? foreground : muted).set()
+            if mark == .dot {
+                // Show where the dot will appear even when automatic mode is off.
+                let dot = NSBezierPath(ovalIn: NSRect(x: 21.5, y: 9.5, width: 5, height: 5))
+                dot.lineWidth = 1.2
+                if automatic { dot.fill() } else { dot.stroke() }
+            } else if automatic {
                 NSBezierPath(ovalIn: NSRect(x: 22.5, y: 10.5, width: 3, height: 3)).fill()
             }
             return true
         }
+        if mark != nil { image.cacheMode = .never }
         image.isTemplate = false
         image.accessibilityDescription = description
         return image
