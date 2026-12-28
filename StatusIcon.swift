@@ -29,18 +29,20 @@ struct StatusIcon: Equatable {
     func image(description: String, highlighting mark: Mark? = nil) -> NSImage {
         let image = NSImage(size: NSSize(width: 48, height: 24), flipped: true) { bounds in
             let capsule = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
-            let foreground: NSColor
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             if let mark {
-                let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 if isActive(mark) {
                     NSColor.systemBlue.withAlphaComponent(dark ? 0.24 : 0.13).setFill()
-                    foreground = dark ? NSColor(srgbRed: 0.32, green: 0.75, blue: 1, alpha: 1)
-                                      : NSColor(srgbRed: 0, green: 0.4, blue: 0.87, alpha: 1)
                 } else {
                     NSColor.labelColor.withAlphaComponent(dark ? 0.1 : 0.06).setFill()
-                    foreground = NSColor(white: dark ? 0.8 : 0.36, alpha: 1)
                 }
                 capsule.fill()
+                // When both are blue, keep the two manual rows distinguishable.
+                if disconnect && keepAwake && mark != .dot {
+                    let x: CGFloat = mark == .shield ? 4 : 26
+                    NSColor.systemBlue.withAlphaComponent(dark ? 0.16 : 0.13).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: x, y: 3, width: 18, height: 18)).fill()
+                }
             } else {
                 // The menu bar keeps its original white marks on a dark capsule.
                 NSColor(white: 0.08, alpha: 0.78).setFill()
@@ -48,15 +50,23 @@ struct StatusIcon: Equatable {
                 NSColor.white.withAlphaComponent(0.12).setStroke()
                 capsule.lineWidth = 0.5
                 capsule.stroke()
-                foreground = .white
             }
 
-            let muted = NSColor.labelColor.withAlphaComponent(0.2)
-            (mark == nil || mark == .shield ? foreground : muted).set()
+            // The row controls the background. Each glyph shows its own state in every row.
+            func color(for glyph: Mark) -> NSColor {
+                guard let mark else { return .white }
+                if isActive(glyph) {
+                    return dark ? NSColor(srgbRed: 0.32, green: 0.75, blue: 1, alpha: 1)
+                                : NSColor(srgbRed: 0, green: 0.4, blue: 0.87, alpha: 1)
+                }
+                return mark == glyph ? NSColor(white: dark ? 0.8 : 0.36, alpha: 1)
+                                     : NSColor.labelColor.withAlphaComponent(0.2)
+            }
+            color(for: .shield).set()
             drawShield()
-            (mark == nil || mark == .cup ? foreground : muted).set()
+            color(for: .cup).set()
             drawCup()
-            (mark == nil || mark == .dot ? foreground : muted).set()
+            color(for: .dot).set()
             if mark == .dot {
                 // Show where the dot will appear even when automatic mode is off.
                 let dot = NSBezierPath(ovalIn: NSRect(x: 21.5, y: 9.5, width: 5, height: 5))

@@ -107,6 +107,26 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
         refresh()
         if testing {
             precondition(toggle.state == .on && item.button?.image != nil)
+            // Check each glyph in every row. Testing the capsule as a whole
+            // misses the case where only one of two active glyphs turns blue.
+            func checkLegendColors(_ image: NSImage, expected: StatusIcon) {
+                let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
+                let scale = bitmap.pixelsWide / 48
+                func blue(in columns: Range<Int>) -> Bool {
+                    for x in (columns.lowerBound * scale)..<(columns.upperBound * scale) {
+                        for y in 0..<bitmap.pixelsHigh {
+                            let pixel = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                            if pixel.alphaComponent > 0.8 && pixel.blueComponent - pixel.redComponent > 0.35 {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                precondition(blue(in: 7..<20) == expected.disconnect, "Wrong shield color")
+                precondition(blue(in: 22..<26) == expected.automatic, "Wrong Codex dot color")
+                precondition(blue(in: 28..<43) == expected.keepAwake, "Wrong cup color")
+            }
             @discardableResult
             func checkedIcon(_ enabled: Bool, _ keeping: Bool, automatic: Bool = false) -> NSImage {
                 let expected = StatusIcon(disconnect: enabled, keepAwake: keeping, automatic: automatic)
@@ -118,6 +138,7 @@ let login = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
                     precondition(view.superview === control.superview && view.image?.size == view.frame.size)
                     precondition(view.image?.accessibilityDescription == mark.help)
                     precondition(expected.isActive(mark) == (control.state == .on))
+                    checkLegendColors(view.image!, expected: expected)
                 }
                 let button = item.button!
                 let image = button.image!
