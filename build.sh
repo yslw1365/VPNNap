@@ -2,7 +2,19 @@
 set -eu
 cd "$(dirname "$0")"
 app=VPNNap.app
-mkdir -p "$app/Contents/MacOS"
+temp=$(mktemp -d "${TMPDIR:-/tmp}/vpnnap-build.XXXXXXXX")
+trap 'rm -rf "$temp"' EXIT
+
+# Keep the two thin binaries outside the signed application.
+for arch in arm64 x86_64; do
+  swiftc -swift-version 6 -O -target "$arch-apple-macosx14.0" \
+    main.swift Awake.swift StatusIcon.swift -o "$temp/$arch"
+done
+lipo -create "$temp/arm64" "$temp/x86_64" -output "$temp/VPNNap"
+lipo "$temp/VPNNap" -verify_arch arm64
+lipo "$temp/VPNNap" -verify_arch x86_64
+
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -12,10 +24,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>VPNNap</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.1.1</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-swiftc -swift-version 6 main.swift Awake.swift StatusIcon.swift -o "$app/Contents/MacOS/VPNNap"
+mv "$temp/VPNNap" "$app/Contents/MacOS/VPNNap"
+cp LICENSE NOTICE "$app/Contents/Resources/"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --strict --all-architectures "$app"
